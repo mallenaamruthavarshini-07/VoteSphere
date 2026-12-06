@@ -800,11 +800,21 @@ def login(data: LoginIn, s: Session = Depends(db)):
 
     s.add(otp)
 
+    # Public demo mode: return a short-lived OTP for testing only.
+    # Production must use the configured email delivery provider.
+    if settings.APP_ENV.lower() == "development":
+        s.commit()
+        return {
+            "message": "Development demo OTP generated. Do not use real accounts.",
+            "dev_otp": code,
+            "otp_expires_in_minutes": 10
+        }
+
     try:
         s.flush()
         send_otp_email(user.email, code)
         s.commit()
-       except Exception as exc:
+    except Exception as exc:
         s.rollback()
 
         print(f"OTP EMAIL ERROR: {exc!r}")
