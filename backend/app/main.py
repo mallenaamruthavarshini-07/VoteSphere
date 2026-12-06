@@ -1,5 +1,7 @@
 import email
 import os
+import urllib.request
+import urllib.error
 import smtplib
 from email.message import EmailMessage
 import secrets
@@ -61,15 +63,16 @@ connect_args = {"check_same_thread": False} if database_url.startswith("sqlite")
 engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 def send_otp_email(to_email: str, code: str):
-    if not settings.SMTP_EMAIL or not settings.SMTP_APP_PASSWORD:
-        raise Exception("SMTP email settings are missing")
+    api_key = os.getenv("RESEND_API_KEY")
 
-    msg = EmailMessage()
-    msg["Subject"] = "VOTESPHERE Login OTP"
-    msg["From"] = settings.SMTP_EMAIL
-    msg["To"] = to_email
+    if not api_key:
+        raise Exception("RESEND_API_KEY is missing")
 
-    msg.set_content(f"""
+    payload = {
+        "from": "VOTESPHERE <onboarding@resend.dev>",
+        "to": [to_email],
+        "subject": "VOTESPHERE Login OTP",
+        "text": f"""
 Hello,
 
 Your VOTESPHERE login OTP is: {code}
@@ -81,14 +84,31 @@ If you did not request this OTP, ignore this email.
 
 Regards,
 VOTESPHERE Team
-""")
+"""
+    }
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-        smtp.login(
-            settings.SMTP_EMAIL,
-            settings.SMTP_APP_PASSWORD
-        )
-        smtp.send_message(msg)
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = response.read().decode("utf-8")
+            print("Resend email response:", result)
+
+    except urllib.error.HTTPError as error:
+        details = error.read().decode("utf-8")
+        print("Resend API error:", details)
+        raise Exception(f"OTP email failed: {details}")
+
+    except urllib.error.URLError as error:
+        raise Exception(f"Email connection failed: {error.reason}")
 
 # ---------------------------------------------------------------------------
 # DATABASE MODELS
