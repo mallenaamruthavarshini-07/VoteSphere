@@ -804,11 +804,14 @@ def login(data: LoginIn, s: Session = Depends(db)):
         s.flush()
         send_otp_email(user.email, code)
         s.commit()
-    except Exception as exc:
+       except Exception as exc:
         s.rollback()
+
+        print(f"OTP EMAIL ERROR: {exc!r}")
+
         raise HTTPException(
             status_code=502,
-            detail="OTP email could not be sent. Please check Gmail SMTP settings."
+            detail="OTP email could not be sent. Check Render logs."
         ) from exc
 
     return {
