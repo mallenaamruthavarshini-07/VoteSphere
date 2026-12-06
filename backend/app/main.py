@@ -63,52 +63,31 @@ connect_args = {"check_same_thread": False} if database_url.startswith("sqlite")
 engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 def send_otp_email(to_email: str, code: str):
-    api_key = os.getenv("RESEND_API_KEY")
+    sender = settings.SMTP_EMAIL.strip()
+    app_password = settings.SMTP_APP_PASSWORD.strip().replace(" ", "")
 
-    if not api_key:
-        raise Exception("RESEND_API_KEY is missing")
+    if not sender or not app_password:
+        raise RuntimeError("SMTP_EMAIL or SMTP_APP_PASSWORD is missing")
 
-    payload = {
-        "from": "VOTESPHERE <onboarding@resend.dev>",
-        "to": [to_email],
-        "subject": "VOTESPHERE Login OTP",
-        "text": f"""
-Hello,
-
-Your VOTESPHERE login OTP is: {code}
-
-This OTP expires in 10 minutes.
-Please do not share it with anyone.
-
-If you did not request this OTP, ignore this email.
-
-Regards,
-VOTESPHERE Team
-"""
-    }
-
-    request = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json"
-        },
-        method="POST"
+    message = EmailMessage()
+    message["Subject"] = "VOTESPHERE Login OTP"
+    message["From"] = f"VOTESPHERE <{sender}>"
+    message["To"] = to_email
+    message.set_content(
+        "Hello,\n\n"
+        f"Your VOTESPHERE login OTP is: {code}\n\n"
+        "This OTP expires in 10 minutes. Please do not share it with anyone.\n"
+        "If you did not request this OTP, ignore this email.\n\n"
+        "Regards,\nVOTESPHERE Team"
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            result = response.read().decode("utf-8")
-            print("Resend email response:", result)
-
-    except urllib.error.HTTPError as error:
-        details = error.read().decode("utf-8")
-        print("Resend API error:", details)
-        raise Exception(f"OTP email failed: {details}")
-
-    except urllib.error.URLError as error:
-        raise Exception(f"Email connection failed: {error.reason}")
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
+            smtp.login(sender, app_password)
+            smtp.send_message(message)
+    except (smtplib.SMTPException, OSError) as error:
+        print(f"OTP SMTP ERROR: {error!r}")
+        raise RuntimeError("OTP email delivery failed") from error
 
 # ---------------------------------------------------------------------------
 # DATABASE MODELS
@@ -877,6 +856,8 @@ def verify_otp(data: OTPIn, s: Session = Depends(db)):
         s.commit()
         raise HTTPException(403, "Invalid user role")
 
+    # OTPs are single-use: remove the verified challenge before issuing a token.
+    s.delete(otp)
     s.add(LoginRecord(
         user_id=user.id,
         logged_in_at=datetime.utcnow()
